@@ -9,6 +9,14 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+### Added
+
+- `GetGroupInfo`: report a group's title, topic, avatar, members with their
+  role (owner/admin/member) and the caller's own role, for the desktop group
+  information panel.
+- Declare the `group_info` capability.
+
+
 ## [0.1.4] - 2026-11-19
 
 ### Added
