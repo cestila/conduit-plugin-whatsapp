@@ -39,6 +39,10 @@ type WhatsAppPlugin struct {
 	avatarCache sync.Map
 	pollCache   sync.Map
 	mediaDir    string
+
+	// groupAdminOps permite inyectar un doble de whatsmeow en tests; en producción
+	// queda nil y se usa p.client.
+	groupAdminOps groupAdminAPI
 }
 
 type whatsAppPollMeta struct {
