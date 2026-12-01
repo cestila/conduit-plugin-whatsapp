@@ -25,6 +25,10 @@ func (p *WhatsAppPlugin) groupOps() groupAdminAPI {
 	if p.groupAdminOps != nil {
 		return p.groupAdminOps
 	}
+	// p.client se reemplaza al conectar/desconectar: se lee bajo el lock, igual que el
+	// resto del plugin, para que una mutación no opere sobre un cliente viejo.
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if p.client == nil {
 		return nil
 	}
