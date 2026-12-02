@@ -15,6 +15,12 @@ Every pull request with a user-visible change adds an entry under
   role (owner/admin/member) and the caller's own role, for the desktop group
   information panel.
 - Declare the `group_info` capability.
+- `GroupAdmin`: add a member, remove one, promote or demote an admin and leave
+  the group, answering with the refreshed snapshot and reporting a provider
+  refusal as a message instead of an error.
+- `SearchDirectory`: search the device's own contact store with a bounded
+  result set, so the add-member picker can offer provider contacts.
+- Declare the `group_admin` and `contact_directory` capabilities.
 
 
 ## [0.1.4] - 2026-11-19

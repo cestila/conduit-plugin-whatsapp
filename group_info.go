@@ -43,12 +43,24 @@ func (p *WhatsAppPlugin) GetGroupInfo(ctx context.Context, req *conduitv1.Plugin
 		return nil, status.Errorf(codes.Unavailable, "no se pudo leer el grupo: %v", err)
 	}
 
+	return p.groupInfoSnapshot(ctx, jid, info), nil
+}
+
+// groupInfoSnapshot arma el snapshot que comparten GetGroupInfo y GroupAdmin a partir
+// de la respuesta de whatsmeow, con el mismo mapeo de roles y remote_id.
+func (p *WhatsAppPlugin) groupInfoSnapshot(ctx context.Context, groupJID types.JID, info *types.GroupInfo) *conduitv1.PluginGroupInfoResponse {
+	// p.client se reemplaza al conectar/desconectar: se lee una vez bajo el lock para no
+	// mezclar dos clientes en el mismo snapshot.
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+
 	selfJID := types.JID{}
-	if client.Store != nil && client.Store.ID != nil {
+	if client != nil && client.Store != nil && client.Store.ID != nil {
 		selfJID = client.Store.ID.ToNonAD()
 	}
 
-	return buildGroupInfoResponse(info, selfJID, p.resolveAvatarURL(ctx, jid), p.resolveCanonicalJIDForGroup), nil
+	return buildGroupInfoResponse(info, selfJID, p.resolveAvatarURL(ctx, groupJID), p.resolveCanonicalJIDForGroup)
 }
 
 // resolveCanonicalJIDForGroup adapta resolveCanonicalJID (que necesita contexto) a un
