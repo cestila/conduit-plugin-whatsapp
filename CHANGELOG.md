@@ -9,6 +9,8 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-02
+
 ### Added
 
 - `GetGroupInfo`: report a group's title, topic, avatar, members with their
@@ -60,7 +62,8 @@ version 1 (SDK `v0.1.0`).
 - Plugin manifest (`GetManifest`) so the desktop app renders the account form
   and QR instructions.
 
-[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.0...v0.1.2
