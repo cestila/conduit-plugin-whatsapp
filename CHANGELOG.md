@@ -9,6 +9,15 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+### Fixed
+
+- `Connect` reports `Pairing: true` while a QR scan is pending and handles QR
+  channel timeout and error events instead of only new codes.
+- Interactive messages (buttons, templates, lists) keep their text instead of
+  being dropped when the conversation field is empty.
+- Polls created by the account emit `message.sent` with sender `me`, and votes
+  on the account's own polls set `IsFromMe` correctly.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added
