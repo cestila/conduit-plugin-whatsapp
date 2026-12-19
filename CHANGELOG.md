@@ -11,6 +11,12 @@ Every pull request with a user-visible change adds an entry under
 
 ### Added
 
+- Chat organization via WhatsApp app state: archive, mute (with the end
+  timestamp converted to milliseconds), pin, mark read/unread and delete chat.
+  Disappearing timer is reported as unsupported by whatsmeow.
+
+### Added
+
 - Messaging parity: multi-account session files (`session-<account>.db`),
   `account_id` on emitted events, reaction sender resolution with
   `from_me`/`participant_id`, admin revoke with the original author, outgoing
