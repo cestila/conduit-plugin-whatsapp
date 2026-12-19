@@ -12,6 +12,8 @@ github.com/bufbuild/protocompile v0.14.1 h1:iA73zAf/fyljNjQKwYzUHD6AD4R8KMasmwa/
 github.com/bufbuild/protocompile v0.14.1/go.mod h1:ppVdAIhbr2H8asPk6k4pY7t9zB1OU5DoEw9xY/FUi1c=
 github.com/cestila/ConduitOmniChat/sdk v0.4.0 h1:3b3H1f7A9g9aFRggVmI8fxhsQcJo9P/4mDTHxMcw4lk=
 github.com/cestila/ConduitOmniChat/sdk v0.4.0/go.mod h1:uEDEIm/cMAdH1NOdezUKYtPPcPCgJRJ93NHSIq5/Zkw=
+github.com/cestila/ConduitOmniChat/sdk v0.5.0 h1:NnhzV2hoeaMwwUT4JCUUkNueQPCJbwtxBUYSEAAmKLs=
+github.com/cestila/ConduitOmniChat/sdk v0.5.0/go.mod h1:uEDEIm/cMAdH1NOdezUKYtPPcPCgJRJ93NHSIq5/Zkw=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
