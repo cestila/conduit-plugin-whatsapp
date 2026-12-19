@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,7 +39,9 @@ type WhatsAppPlugin struct {
 	cancelFn    context.CancelFunc
 	avatarCache sync.Map
 	pollCache   sync.Map
-	mediaDir    string
+	// pollDB es la base de sesión con la tabla conduit_wa_polls (persistencia de encuestas).
+	pollDB   *sql.DB
+	mediaDir string
 
 	// groupAdminOps permite inyectar un doble de whatsmeow en tests; en producción
 	// queda nil y se usa p.client.
@@ -52,24 +55,6 @@ type whatsAppPollMeta struct {
 	OptionNames []string
 	Selectable  int32
 	UserVotes   map[string][]string
-}
-
-func (p *WhatsAppPlugin) rememberPollMeta(msgID string, senderJID types.JID, pollProto *conduitv1.ProtoPoll) {
-	if msgID == "" || pollProto == nil {
-		return
-	}
-	var optionNames []string
-	for _, opt := range pollProto.Options {
-		optionNames = append(optionNames, opt.Text)
-	}
-	meta := &whatsAppPollMeta{
-		SenderJID:   senderJID,
-		Question:    pollProto.Question,
-		OptionNames: optionNames,
-		Selectable:  pollProto.SelectableCount,
-		UserVotes:   make(map[string][]string),
-	}
-	p.pollCache.Store(msgID, meta)
 }
 
 func (m *whatsAppPollMeta) buildProtoPoll() *conduitv1.ProtoPoll {
@@ -470,6 +455,9 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 		return nil, status.Errorf(codes.Internal, "error abriendo sesión SQLite de WhatsApp: %v", err)
 	}
 	p.store = container
+	if err := p.ensurePollStore(ctx, dbPath); err != nil {
+		fmt.Printf("⚠️ no se pudo preparar la tabla de encuestas de WhatsApp: %v\n", err)
+	}
 
 	deviceStore, err := container.GetFirstDevice(ctx)
 	if err != nil {
@@ -629,20 +617,19 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				if client != nil {
 					if pollVote, err := client.DecryptPollVote(context.Background(), v); err == nil && pollVote != nil {
 						var updatedPoll *conduitv1.ProtoPoll
-						if val, ok := p.pollCache.Load(targetPollID); ok {
-							if meta, ok := val.(*whatsAppPollMeta); ok {
-								optionHashes := whatsmeow.HashPollOptions(meta.OptionNames)
-								var selectedNames []string
-								for _, selHash := range pollVote.GetSelectedOptions() {
-									for i, h := range optionHashes {
-										if bytes.Equal(h, selHash) {
-											selectedNames = append(selectedNames, meta.OptionNames[i])
-											break
-										}
+						if meta := p.getPollMeta(targetPollID); meta != nil {
+							optionHashes := whatsmeow.HashPollOptions(meta.OptionNames)
+							var selectedNames []string
+							for _, selHash := range pollVote.GetSelectedOptions() {
+								for i, h := range optionHashes {
+									if bytes.Equal(h, selHash) {
+										selectedNames = append(selectedNames, meta.OptionNames[i])
+										break
 									}
 								}
-								updatedPoll = meta.recordVotes(v.Info.Sender.String(), selectedNames)
 							}
+							updatedPoll = meta.recordVotes(v.Info.Sender.String(), selectedNames)
+							p.persistPollVotes(targetPollID, meta)
 						}
 
 						p.eventCh <- &conduitv1.PluginEvent{
@@ -1295,12 +1282,10 @@ func (p *WhatsAppPlugin) SendVote(ctx context.Context, req *conduitv1.PluginVote
 	var optionNames []string
 	var meta *whatsAppPollMeta
 
-	if val, ok := p.pollCache.Load(targetPollID); ok {
-		if m, ok := val.(*whatsAppPollMeta); ok {
-			meta = m
-			senderJID = m.SenderJID
-			optionNames = m.OptionNames
-		}
+	if m := p.getPollMeta(targetPollID); m != nil {
+		meta = m
+		senderJID = m.SenderJID
+		optionNames = m.OptionNames
 	}
 	if senderJID.IsEmpty() {
 		senderJID = chatJID
@@ -1341,7 +1326,17 @@ func (p *WhatsAppPlugin) SendVote(ctx context.Context, req *conduitv1.PluginVote
 	}
 
 	if meta != nil {
-		meta.recordVotes("me", selectedOptionNames)
+		updated := meta.recordVotes("me", selectedOptionNames)
+		p.persistPollVotes(targetPollID, meta)
+		updated.PollId = targetPollID
+		p.eventCh <- &conduitv1.PluginEvent{
+			EventType:       "message.poll_update",
+			RemoteMessageId: targetPollID,
+			RemoteSenderId:  chatJID.String(),
+			ParticipantId:   senderJID.String(),
+			ChatJid:         chatJID.String(),
+			Poll:            updated,
+		}
 	}
 
 	return &conduitv1.PluginVoteResponse{
