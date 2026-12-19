@@ -40,8 +40,10 @@ type WhatsAppPlugin struct {
 	avatarCache sync.Map
 	pollCache   sync.Map
 	// pollDB es la base de sesión con la tabla conduit_wa_polls (persistencia de encuestas).
-	pollDB   *sql.DB
-	mediaDir string
+	pollDB *sql.DB
+	// accountID identifica la cuenta de Conduit dueña de esta sesión (multi-cuenta).
+	accountID string
+	mediaDir  string
 
 	// groupAdminOps permite inyectar un doble de whatsmeow en tests; en producción
 	// queda nil y se usa p.client.
@@ -446,7 +448,8 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 	}
 	dbDir := filepath.Join(homeDir, ".local", "share", "conduit", "whatsapp")
 	_ = os.MkdirAll(dbDir, 0755)
-	dbPath := filepath.Join(dbDir, "session.db")
+	p.accountID = strings.TrimSpace(req.GetAccountIdentifier())
+	dbPath := filepath.Join(dbDir, whatsAppSessionFileName(p.accountID))
 
 	logger := waLog.Stdout("WhatsApp", "WARN", true)
 	connStr := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", dbPath)
@@ -807,6 +810,48 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					Location:        locProto,
 					SharedContact:   contactProto,
 				}
+			}
+
+		case *events.ChatPresence:
+			chatJID := v.Chat
+			if chatJID.IsEmpty() {
+				chatJID = v.Sender
+			}
+			state := "cancel"
+			if v.State == types.ChatPresenceComposing {
+				state = "typing"
+				if v.Media == types.ChatPresenceMediaAudio {
+					state = "recording_audio"
+				}
+			}
+			senderID := v.Sender.String()
+			if senderID == "" {
+				senderID = chatJID.String()
+			}
+			p.eventCh <- &conduitv1.PluginEvent{
+				EventType:      "chat.typing",
+				ChatJid:        chatJID.String(),
+				RemoteSenderId: senderID,
+				TypingState:    state,
+				SentAtUnix:     time.Now().Unix(),
+			}
+
+		case *events.Presence:
+			status := "online"
+			lastSeen := int64(0)
+			if v.Unavailable {
+				status = "offline"
+			}
+			if !v.LastSeen.IsZero() {
+				lastSeen = v.LastSeen.Unix()
+			}
+			p.eventCh <- &conduitv1.PluginEvent{
+				EventType:            "user.presence",
+				ChatJid:              v.From.String(),
+				RemoteSenderId:       v.From.String(),
+				PresenceStatus:       status,
+				PresenceLastSeenUnix: lastSeen,
+				SentAtUnix:           time.Now().Unix(),
 			}
 
 		case *events.HistorySync:
@@ -1242,9 +1287,18 @@ func (p *WhatsAppPlugin) SendReaction(ctx context.Context, req *conduitv1.Plugin
 	targetMsgID := types.MessageID(req.GetRemoteMessageId())
 	emoji := strings.TrimSpace(req.GetEmoji())
 
+	// BuildReaction necesita el autor del mensaje reaccionado: vacío si es propio
+	// (from_me) o el participante indicado; en DMs ajenos el propio chat.
 	var senderJID types.JID
-	if chatJID.Server != types.GroupServer {
-		senderJID = chatJID
+	if !req.GetFromMe() {
+		if pid := strings.TrimSpace(req.GetParticipantId()); pid != "" {
+			if parsed, err := types.ParseJID(pid); err == nil {
+				senderJID = parsed
+			}
+		}
+		if senderJID.IsEmpty() && chatJID.Server != types.GroupServer {
+			senderJID = chatJID
+		}
 	}
 
 	reactionMsg := client.BuildReaction(chatJID, senderJID, targetMsgID, emoji)
@@ -1439,7 +1493,14 @@ func (p *WhatsAppPlugin) DeleteMessage(ctx context.Context, req *conduitv1.Plugi
 	}
 
 	targetMsgID := types.MessageID(req.GetRemoteMessageId())
-	revokeMsg := client.BuildRevoke(chatJID, types.EmptyJID, targetMsgID)
+	// Revocar el mensaje de otro en un grupo (admin) exige el JID del autor.
+	senderJID := types.EmptyJID
+	if pid := strings.TrimSpace(req.GetParticipantId()); pid != "" {
+		if parsed, err := types.ParseJID(pid); err == nil {
+			senderJID = parsed
+		}
+	}
+	revokeMsg := client.BuildRevoke(chatJID, senderJID, targetMsgID)
 
 	_, err := client.SendMessage(ctx, chatJID, revokeMsg)
 	if err != nil {
@@ -1509,12 +1570,37 @@ func buildPinMessageKey(chatJID types.JID, req *conduitv1.PluginPinMessageReques
 }
 
 // StreamIncomingEvents transmite los eventos reales hacia el Core.
+// whatsAppSessionFileName devuelve el archivo de sesión de la cuenta: sin
+// identificador conserva el histórico session.db; con identificador usa
+// session-<cuenta>.db para que dos cuentas de WhatsApp no compartan sesión (B2).
+func whatsAppSessionFileName(accountID string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(accountID) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		if strings.TrimSpace(accountID) == "" {
+			return "session.db"
+		}
+		return "session-default.db"
+	}
+	return "session-" + b.String() + ".db"
+}
+
 func (p *WhatsAppPlugin) StreamIncomingEvents(req *conduitv1.PluginStreamRequest, stream conduitv1.PluginService_StreamIncomingEventsServer) error {
 	for {
 		select {
 		case <-stream.Context().Done():
 			return nil
 		case ev := <-p.eventCh:
+			if ev.AccountId == "" {
+				p.mu.RLock()
+				ev.AccountId = p.accountID
+				p.mu.RUnlock()
+			}
 			if err := stream.Send(ev); err != nil {
 				return err
 			}
