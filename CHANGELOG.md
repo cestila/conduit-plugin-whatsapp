@@ -9,6 +9,13 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+### Added
+
+- `SendPoll` (BuildPollCreation), `ClosePoll` (reports that WhatsApp cannot
+  close polls) and `GetPollVoters`; polls and votes persist in the session
+  database (`conduit_wa_polls`) across restarts and voting emits a local
+  `message.poll_update`. Declare the `poll_create` capability.
+
 ### Fixed
 
 - `Connect` reports `Pairing: true` while a QR scan is pending and handles QR
