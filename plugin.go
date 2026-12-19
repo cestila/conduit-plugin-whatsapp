@@ -437,6 +437,14 @@ func (p *WhatsAppPlugin) resolveContactName(ctx context.Context, jid types.JID, 
 	return ""
 }
 
+// isOwnJID indica si el JID corresponde a la propia cuenta conectada.
+func (p *WhatsAppPlugin) isOwnJID(jid types.JID) bool {
+	if p.client == nil || p.client.Store == nil || p.client.Store.ID == nil || jid.User == "" {
+		return false
+	}
+	return jid.User == p.client.Store.ID.User
+}
+
 // Connect inicializa el almacén de sesiones SQLite y la conexión WebSocket Noise con WhatsApp.
 func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequest) (*conduitv1.ConnectResponse, error) {
 	p.mu.Lock()
@@ -609,17 +617,8 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 			if pollCreation != nil {
 				pollProto := parseWhatsAppPollCreation(pollCreation)
 				p.rememberPollMeta(v.Info.ID, v.Info.Sender, pollProto)
-				p.eventCh <- &conduitv1.PluginEvent{
-					EventType:       "message.received",
-					RemoteMessageId: v.Info.ID,
-					RemoteSenderId:  chatJID.String(),
-					SenderName:      v.Info.PushName,
-					Body:            pollProto.Question,
-					SentAtUnix:      v.Info.Timestamp.Unix(),
-					ChatJid:         chatJID.String(),
-					ParticipantId:   v.Info.Sender.String(),
-					ContentType:     "poll",
-					Poll:            pollProto,
+				if ev := buildPollCreationEvent(&v.Info, chatJID, pollProto); ev != nil {
+					p.eventCh <- ev
 				}
 				return
 			}
@@ -659,10 +658,7 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				return
 			}
 
-			text := v.Message.GetConversation()
-			if text == "" && v.Message.GetExtendedTextMessage() != nil {
-				text = v.Message.GetExtendedTextMessage().GetText()
-			}
+			text := extractWhatsAppText(v.Message)
 
 			// Soporte Multimedia: Fotos, Audios, Documentos, Videos, Stickers y GIFs
 			var attachments []*conduitv1.ProtoAttachment
@@ -903,14 +899,18 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 
 	if client.Store.ID == nil {
 		// Nuevo emparejamiento requerido: generar QR
-		qrChan, _ := client.GetQRChannel(context.Background())
+		qrChan, err := client.GetQRChannel(context.Background())
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "error preparando el canal QR de WhatsApp: %v", err)
+		}
 		if err := client.Connect(); err != nil {
 			return nil, status.Errorf(codes.Internal, "error al conectar socket: %v", err)
 		}
 
 		go func() {
 			for evt := range qrChan {
-				if evt.Event == "code" {
+				switch {
+				case evt.Event == "code":
 					qrFile := filepath.Join(dbDir, "qr.png")
 					_ = qrcode.WriteFile(evt.Code, qrcode.Medium, 256, qrFile)
 
@@ -927,12 +927,38 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 						Body:            evt.Code,
 						SentAtUnix:      time.Now().Unix(),
 					}
+				case evt.Event == whatsmeow.QRChannelSuccess.Event:
+					// El emparejamiento terminó bien: la sesión queda lista en el próximo evento Connected.
+					fmt.Println("✅ Emparejamiento de WhatsApp completado")
+				case evt.Event == whatsmeow.QRChannelTimeout.Event:
+					p.eventCh <- &conduitv1.PluginEvent{
+						EventType:       "channel.auth_error",
+						RemoteMessageId: "qr-timeout",
+						RemoteSenderId:  "whatsapp-system",
+						Body:            "El código QR de WhatsApp expiró sin escanearse; volvé a conectar la cuenta para generar uno nuevo.",
+						SentAtUnix:      time.Now().Unix(),
+					}
+				default:
+					message := "Emparejamiento de WhatsApp fallido"
+					if evt.Error != nil {
+						message = fmt.Sprintf("Emparejamiento de WhatsApp fallido: %v", evt.Error)
+					} else if evt.Event != "" {
+						message = fmt.Sprintf("Emparejamiento de WhatsApp fallido (%s)", evt.Event)
+					}
+					p.eventCh <- &conduitv1.PluginEvent{
+						EventType:       "channel.auth_error",
+						RemoteMessageId: "qr-error",
+						RemoteSenderId:  "whatsapp-system",
+						Body:            message,
+						SentAtUnix:      time.Now().Unix(),
+					}
 				}
 			}
 		}()
 
 		return &conduitv1.ConnectResponse{
 			Success: true,
+			Pairing: true,
 			Message: "Esperando escaneo de código QR en terminal...",
 		}, nil
 	}
@@ -1010,10 +1036,7 @@ func (p *WhatsAppPlugin) processHistoryMessage(chatJID types.JID, chatName strin
 		return events
 	}
 
-	mText := wMsg.GetMessage().GetConversation()
-	if mText == "" && wMsg.GetMessage().GetExtendedTextMessage() != nil {
-		mText = wMsg.GetMessage().GetExtendedTextMessage().GetText()
-	}
+	mText := extractWhatsAppText(wMsg.GetMessage())
 
 	var pollProto *conduitv1.ProtoPoll
 	if pollCreation := extractWhatsAppPollCreation(wMsg.GetMessage()); pollCreation != nil {
@@ -1287,7 +1310,7 @@ func (p *WhatsAppPlugin) SendVote(ctx context.Context, req *conduitv1.PluginVote
 		MessageSource: types.MessageSource{
 			Chat:     chatJID,
 			Sender:   senderJID,
-			IsFromMe: false,
+			IsFromMe: p.isOwnJID(senderJID),
 		},
 		ID: types.MessageID(targetPollID),
 	}
