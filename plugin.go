@@ -151,16 +151,19 @@ func (p *WhatsAppPlugin) resolveAvatarURL(ctx context.Context, jid types.JID) st
 
 // syncContacts vuelca todos los contactos almacenados en whatsmeow al stream de eventos
 func (p *WhatsAppPlugin) syncContacts(ctx context.Context) {
-	if p.client == nil || p.client.Store == nil || p.client.Store.Contacts == nil {
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+	if client == nil || client.Store == nil || client.Store.Contacts == nil {
 		return
 	}
-	contacts, err := p.client.Store.Contacts.GetAllContacts(ctx)
+	contacts, err := client.Store.Contacts.GetAllContacts(ctx)
 	if err != nil {
 		return
 	}
 
 	// 1. Sincronizar grupos en los que participa el usuario primero
-	groups, err := p.client.GetJoinedGroups(ctx)
+	groups, err := client.GetJoinedGroups(ctx)
 	if err == nil {
 		for _, g := range groups {
 			gJID := g.JID
@@ -359,8 +362,14 @@ func phoneFromCanonicalJID(jid types.JID) string {
 
 // resolveCanonicalJID convierte un JID de tipo LID (@lid) a su número de teléfono canónico (@s.whatsapp.net) si está mapeado
 func (p *WhatsAppPlugin) resolveCanonicalJID(ctx context.Context, jid types.JID) types.JID {
-	if jid.Server == types.HiddenUserServer && p.client != nil && p.client.Store != nil && p.client.Store.LIDs != nil {
-		if pnJID, err := p.client.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pnJID.IsEmpty() {
+	if jid.Server != types.HiddenUserServer {
+		return jid
+	}
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+	if client != nil && client.Store != nil && client.Store.LIDs != nil {
+		if pnJID, err := client.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pnJID.IsEmpty() {
 			return pnJID
 		}
 	}
@@ -373,20 +382,23 @@ func (p *WhatsAppPlugin) resolveCanonicalJID(ctx context.Context, jid types.JID)
 //	2º Nombre de grupo si es un grupo
 //	3º PushName si está disponible
 func (p *WhatsAppPlugin) resolveContactName(ctx context.Context, jid types.JID, pushName string) string {
-	if p.client != nil {
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+	if client != nil {
 		// 1. Si es un grupo, intentar obtener el nombre del grupo
 		if jid.Server == types.GroupServer {
-			if gInfo, err := p.client.GetGroupInfo(ctx, jid); err == nil && gInfo != nil && gInfo.Name != "" {
+			if gInfo, err := client.GetGroupInfo(ctx, jid); err == nil && gInfo != nil && gInfo.Name != "" {
 				return gInfo.Name
 			}
 		}
 
-		if p.client.Store != nil {
+		if client.Store != nil {
 			canonicalJID := p.resolveCanonicalJID(ctx, jid)
 
 			// 2. Probar resolución en libreta con JID canónico
-			if p.client.Store.Contacts != nil {
-				if c, err := p.client.Store.Contacts.GetContact(ctx, canonicalJID); err == nil {
+			if client.Store.Contacts != nil {
+				if c, err := client.Store.Contacts.GetContact(ctx, canonicalJID); err == nil {
 					if c.FullName != "" {
 						return c.FullName
 					}
@@ -400,7 +412,7 @@ func (p *WhatsAppPlugin) resolveContactName(ctx context.Context, jid types.JID, 
 
 				// 3. Si falló y canonicalJID es diferente al jid original, probar con jid
 				if canonicalJID != jid {
-					if c, err := p.client.Store.Contacts.GetContact(ctx, jid); err == nil {
+					if c, err := client.Store.Contacts.GetContact(ctx, jid); err == nil {
 						if c.FullName != "" {
 							return c.FullName
 						}
@@ -426,10 +438,13 @@ func (p *WhatsAppPlugin) resolveContactName(ctx context.Context, jid types.JID, 
 
 // isOwnJID indica si el JID corresponde a la propia cuenta conectada.
 func (p *WhatsAppPlugin) isOwnJID(jid types.JID) bool {
-	if p.client == nil || p.client.Store == nil || p.client.Store.ID == nil || jid.User == "" {
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+	if client == nil || client.Store == nil || client.Store.ID == nil || jid.User == "" {
 		return false
 	}
-	return jid.User == p.client.Store.ID.User
+	return jid.User == client.Store.ID.User
 }
 
 // Connect inicializa el almacén de sesiones SQLite y la conexión WebSocket Noise con WhatsApp.
