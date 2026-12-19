@@ -25,7 +25,7 @@ func (p *WhatsAppPlugin) GetManifest(context.Context, *conduitv1.GetManifestRequ
 		LoginFlows:      []conduitv1.LoginFlow{conduitv1.LoginFlow_LOGIN_FLOW_QR},
 		QrInstructions:  "Ajustes → Dispositivos vinculados → Vincular un dispositivo",
 		CredentialsHint: "WhatsApp se vincula escaneando el código QR; usa el identificador para nombrar el dispositivo.",
-		Capabilities:    []string{"reactions", "replies", "polls", pluginsdk.CapabilityPollCreate, "edit", "delete", "pin", "read_receipts", "media", "voice", "group_info", pluginsdk.CapabilityGroupAdmin, pluginsdk.CapabilityContactDirectory},
+		Capabilities:    []string{"reactions", "replies", "polls", pluginsdk.CapabilityPollCreate, pluginsdk.CapabilityForward, pluginsdk.CapabilityTyping, pluginsdk.CapabilityPresence, "edit", "delete", "pin", "read_receipts", "media", "voice", "group_info", pluginsdk.CapabilityGroupAdmin, pluginsdk.CapabilityContactDirectory},
 		ProtocolVersion: pluginsdk.ProtocolVersion,
 	}, nil
 }

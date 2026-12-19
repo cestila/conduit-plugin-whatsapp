@@ -11,6 +11,14 @@ Every pull request with a user-visible change adds an entry under
 
 ### Added
 
+- Messaging parity: multi-account session files (`session-<account>.db`),
+  `account_id` on emitted events, reaction sender resolution with
+  `from_me`/`participant_id`, admin revoke with the original author, outgoing
+  chat actions (`SendChatAction` via chat presence) and incoming typing and
+  presence events.
+
+### Added
+
 - `SendPoll` (BuildPollCreation), `ClosePoll` (reports that WhatsApp cannot
   close polls) and `GetPollVoters`; polls and votes persist in the session
   database (`conduit_wa_polls`) across restarts and voting emits a local
