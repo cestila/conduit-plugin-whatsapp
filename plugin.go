@@ -664,12 +664,15 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 			}
 
 			text := extractWhatsAppText(v.Message)
+			contentMsg := unwrapWhatsAppMessage(v.Message)
+			viewOnceWrapper := v.Message != nil && (v.Message.GetViewOnceMessage() != nil || v.Message.GetViewOnceMessageV2() != nil || v.Message.GetViewOnceMessageV2Extension() != nil)
 
 			// Soporte Multimedia: Fotos, Audios, Documentos, Videos, Stickers y GIFs
 			var attachments []*conduitv1.ProtoAttachment
 			contentType := "text"
+			viewOnce := viewOnceWrapper
 
-			if img := v.Message.GetImageMessage(); img != nil {
+			if img := contentMsg.GetImageMessage(); img != nil {
 				contentType = "image"
 				if text == "" && img.GetCaption() != "" {
 					text = img.GetCaption()
@@ -680,8 +683,15 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					mime = "image/jpeg"
 				}
 				// Sin descarga al recibir: el archivo se baja a demanda vía DownloadMedia
-				attachments = append(attachments, attachmentFromMedia(v.Info.ID, "image", fileName, mime, img))
-			} else if vid := v.Message.GetVideoMessage(); vid != nil {
+				att := attachmentFromMedia(v.Info.ID, "image", fileName, mime, img)
+				att.Width = int32(img.GetWidth())
+				att.Height = int32(img.GetHeight())
+				att.ViewOnce = img.GetViewOnce() || viewOnce
+				if att.ViewOnce {
+					viewOnce = true
+				}
+				attachments = append(attachments, att)
+			} else if vid := contentMsg.GetVideoMessage(); vid != nil {
 				contentType = "video"
 				if vid.GetGifPlayback() {
 					contentType = "image" // Reproduce como GIF animado
@@ -695,8 +705,17 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					mime = "video/mp4"
 				}
 				// Sin descarga al recibir: el archivo se baja a demanda vía DownloadMedia
-				attachments = append(attachments, attachmentFromMedia(v.Info.ID, "video", fileName, mime, vid))
-			} else if aud := v.Message.GetAudioMessage(); aud != nil {
+				att := attachmentFromMedia(v.Info.ID, "video", fileName, mime, vid)
+				att.Width = int32(vid.GetWidth())
+				att.Height = int32(vid.GetHeight())
+				att.DurationSeconds = int32(vid.GetSeconds())
+				att.IsAnimated = vid.GetGifPlayback()
+				att.ViewOnce = vid.GetViewOnce() || viewOnce
+				if att.ViewOnce {
+					viewOnce = true
+				}
+				attachments = append(attachments, att)
+			} else if aud := contentMsg.GetAudioMessage(); aud != nil {
 				contentType = "audio"
 				fileName := fmt.Sprintf("aud_%s.ogg", v.Info.ID)
 				mime := aud.GetMimetype()
@@ -704,8 +723,16 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					mime = "audio/ogg; codecs=opus"
 				}
 				// Sin descarga al recibir: el archivo se baja a demanda vía DownloadMedia
-				attachments = append(attachments, attachmentFromMedia(v.Info.ID, "audio", fileName, mime, aud))
-			} else if doc := v.Message.GetDocumentMessage(); doc != nil {
+				att := attachmentFromMedia(v.Info.ID, "audio", fileName, mime, aud)
+				att.DurationSeconds = int32(aud.GetSeconds())
+				att.IsVoice = aud.GetPTT()
+				att.Waveform = normalizeWaveformBytes(aud.GetWaveform())
+				att.ViewOnce = aud.GetViewOnce() || viewOnce
+				if att.ViewOnce {
+					viewOnce = true
+				}
+				attachments = append(attachments, att)
+			} else if doc := contentMsg.GetDocumentMessage(); doc != nil {
 				contentType = "document"
 				if text == "" && doc.GetCaption() != "" {
 					text = doc.GetCaption()
@@ -723,7 +750,7 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				}
 				// Sin descarga al recibir: el archivo se baja a demanda vía DownloadMedia
 				attachments = append(attachments, attachmentFromMedia(v.Info.ID, "document", fileName, mime, doc))
-			} else if stk := v.Message.GetStickerMessage(); stk != nil {
+			} else if stk := contentMsg.GetStickerMessage(); stk != nil {
 				contentType = "image"
 				fileName := fmt.Sprintf("stk_%s.webp", v.Info.ID)
 				mime := stk.GetMimetype()
@@ -731,13 +758,17 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					mime = "image/webp"
 				}
 				// Sin descarga al recibir: el archivo se baja a demanda vía DownloadMedia
-				attachments = append(attachments, attachmentFromMedia(v.Info.ID, "sticker", fileName, mime, stk))
+				att := attachmentFromMedia(v.Info.ID, "sticker", fileName, mime, stk)
+				att.IsAnimated = stk.GetIsAnimated()
+				att.Width = int32(stk.GetWidth())
+				att.Height = int32(stk.GetHeight())
+				attachments = append(attachments, att)
 			}
 
 			var locProto *conduitv1.ProtoLocation
 			var contactProto *conduitv1.ProtoSharedContact
 
-			if locMsg := v.Message.GetLocationMessage(); locMsg != nil {
+			if locMsg := contentMsg.GetLocationMessage(); locMsg != nil {
 				locProto = parseWhatsAppLocation(locMsg)
 				contentType = "location"
 				if text == "" {
@@ -746,7 +777,7 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 						text = fmt.Sprintf("Ubicación: %.6f, %.6f", locProto.Latitude, locProto.Longitude)
 					}
 				}
-			} else if contMsg := v.Message.GetContactMessage(); contMsg != nil {
+			} else if contMsg := contentMsg.GetContactMessage(); contMsg != nil {
 				contactProto = parseWhatsAppContact(contMsg)
 				contentType = "contact"
 				if text == "" {
@@ -824,6 +855,7 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					ButtonRows:      buttonRows,
 					Location:        locProto,
 					SharedContact:   contactProto,
+					ViewOnce:        viewOnce,
 				}
 			}
 
@@ -1201,11 +1233,13 @@ func (p *WhatsAppPlugin) SendOutgoingMessage(ctx context.Context, req *conduitv1
 	}
 
 	recipient := req.RemoteRecipientId
-	if err := validateOutgoingRequest(req.GetBody(), len(req.GetAttachments())); err != nil {
-		return &conduitv1.OutgoingMessageResponse{
-			Success:      false,
-			ErrorMessage: err.Error(),
-		}, nil
+	if req.GetLocation() == nil && req.GetSharedContact() == nil {
+		if err := validateOutgoingRequest(req.GetBody(), len(req.GetAttachments())); err != nil {
+			return &conduitv1.OutgoingMessageResponse{
+				Success:      false,
+				ErrorMessage: err.Error(),
+			}, nil
+		}
 	}
 
 	jid, ok := resolveRecipientJID(recipient)
@@ -1217,6 +1251,34 @@ func (p *WhatsAppPlugin) SendOutgoingMessage(ctx context.Context, req *conduitv1
 	}
 
 	replyToRemoteID := req.GetReplyToRemoteId()
+	if loc := req.GetLocation(); loc != nil {
+		msg := buildOutgoingLocationMessage(loc)
+		if replyToRemoteID != "" {
+			attachQuotedStanzaID(msg, replyToRemoteID)
+		}
+		resp, err := p.client.SendMessage(ctx, jid, msg)
+		if err != nil {
+			return &conduitv1.OutgoingMessageResponse{
+				Success:      false,
+				ErrorMessage: fmt.Sprintf("error enviando ubicación en WhatsApp: %v", err),
+			}, nil
+		}
+		return &conduitv1.OutgoingMessageResponse{Success: true, RemoteMessageId: resp.ID}, nil
+	}
+	if contact := req.GetSharedContact(); contact != nil {
+		msg := buildOutgoingContactMessage(contact)
+		if replyToRemoteID != "" {
+			attachQuotedStanzaID(msg, replyToRemoteID)
+		}
+		resp, err := p.client.SendMessage(ctx, jid, msg)
+		if err != nil {
+			return &conduitv1.OutgoingMessageResponse{
+				Success:      false,
+				ErrorMessage: fmt.Sprintf("error enviando contacto en WhatsApp: %v", err),
+			}, nil
+		}
+		return &conduitv1.OutgoingMessageResponse{Success: true, RemoteMessageId: resp.ID}, nil
+	}
 	if len(req.GetAttachments()) == 0 {
 		resp, err := p.client.SendMessage(ctx, jid, buildTextMessageWithReply(req.GetBody(), replyToRemoteID))
 		if err != nil {
@@ -1258,7 +1320,7 @@ func (p *WhatsAppPlugin) SendOutgoingMessage(ctx context.Context, req *conduitv1
 			caption = req.GetBody()
 		}
 
-		mediaMsg := buildMediaMessage(upload, mimeType, fileName, caption)
+		mediaMsg := buildMediaMessage(upload, mimeType, fileName, caption, att)
 		if replyToRemoteID != "" {
 			attachQuotedStanzaID(mediaMsg, replyToRemoteID)
 		}

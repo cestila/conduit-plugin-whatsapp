@@ -307,56 +307,119 @@ func parseWhatsAppContact(cont *waProto.ContactMessage) *conduitv1.ProtoSharedCo
 	if cont == nil {
 		return nil
 	}
+	phone := ""
+	for _, line := range strings.Split(cont.GetVcard(), "\n") {
+		upper := strings.ToUpper(strings.TrimSpace(line))
+		if strings.HasPrefix(upper, "TEL") {
+			if idx := strings.Index(line, ":"); idx >= 0 {
+				phone = strings.TrimSpace(line[idx+1:])
+				break
+			}
+		}
+	}
 	return &conduitv1.ProtoSharedContact{
 		DisplayName: cont.GetDisplayName(),
+		PhoneNumber: phone,
 		Vcard:       cont.GetVcard(),
 	}
 }
 
-// buildMediaMessage arma el mensaje de WhatsApp para un adjunto ya subido.
-func buildMediaMessage(upload whatsmeow.UploadResponse, mimeType, fileName, caption string) *waProto.Message {
+// normalizeWaveformBytes convierte la forma de onda de WhatsApp (bytes) a
+// niveles 0..100 para la GUI: si viene en 0..31 se escala, si no se recorta.
+func normalizeWaveformBytes(raw []byte) []int32 {
+	if len(raw) == 0 {
+		return nil
+	}
+	maxVal := byte(0)
+	for _, b := range raw {
+		if b > maxVal {
+			maxVal = b
+		}
+	}
+	out := make([]int32, 0, len(raw))
+	for _, b := range raw {
+		level := int(b)
+		if maxVal <= 31 {
+			level = int(b) * 100 / 31
+		}
+		if level > 100 {
+			level = 100
+		}
+		out = append(out, int32(level))
+	}
+	return out
+}
+
+// buildMediaMessage arma el mensaje de WhatsApp para un adjunto ya subido,
+// incluyendo metadata rica del OutgoingAttachment cuando se provee.
+func buildMediaMessage(upload whatsmeow.UploadResponse, mimeType, fileName, caption string, atts ...*conduitv1.OutgoingAttachment) *waProto.Message {
+	var att *conduitv1.OutgoingAttachment
+	if len(atts) > 0 {
+		att = atts[0]
+	}
+	var inner *waProto.Message
 	switch mediaKindForMIME(mimeType) {
 	case mediaKindImage:
-		return &waProto.Message{
-			ImageMessage: &waProto.ImageMessage{
-				URL:           proto.String(upload.URL),
-				DirectPath:    proto.String(upload.DirectPath),
-				MediaKey:      upload.MediaKey,
-				FileEncSHA256: upload.FileEncSHA256,
-				FileSHA256:    upload.FileSHA256,
-				FileLength:    proto.Uint64(upload.FileLength),
-				Mimetype:      proto.String(mimeType),
-				Caption:       proto.String(caption),
-			},
+		img := &waProto.ImageMessage{
+			URL:           proto.String(upload.URL),
+			DirectPath:    proto.String(upload.DirectPath),
+			MediaKey:      upload.MediaKey,
+			FileEncSHA256: upload.FileEncSHA256,
+			FileSHA256:    upload.FileSHA256,
+			FileLength:    proto.Uint64(upload.FileLength),
+			Mimetype:      proto.String(mimeType),
+			Caption:       proto.String(caption),
 		}
+		if att != nil && att.GetWidth() > 0 && att.GetHeight() > 0 {
+			img.Width = proto.Uint32(uint32(att.GetWidth()))
+			img.Height = proto.Uint32(uint32(att.GetHeight()))
+		}
+		inner = &waProto.Message{ImageMessage: img}
 	case mediaKindVideo:
-		return &waProto.Message{
-			VideoMessage: &waProto.VideoMessage{
-				URL:           proto.String(upload.URL),
-				DirectPath:    proto.String(upload.DirectPath),
-				MediaKey:      upload.MediaKey,
-				FileEncSHA256: upload.FileEncSHA256,
-				FileSHA256:    upload.FileSHA256,
-				FileLength:    proto.Uint64(upload.FileLength),
-				Mimetype:      proto.String(mimeType),
-				Caption:       proto.String(caption),
-			},
+		vid := &waProto.VideoMessage{
+			URL:           proto.String(upload.URL),
+			DirectPath:    proto.String(upload.DirectPath),
+			MediaKey:      upload.MediaKey,
+			FileEncSHA256: upload.FileEncSHA256,
+			FileSHA256:    upload.FileSHA256,
+			FileLength:    proto.Uint64(upload.FileLength),
+			Mimetype:      proto.String(mimeType),
+			Caption:       proto.String(caption),
 		}
+		if att != nil {
+			if att.GetWidth() > 0 && att.GetHeight() > 0 {
+				vid.Width = proto.Uint32(uint32(att.GetWidth()))
+				vid.Height = proto.Uint32(uint32(att.GetHeight()))
+			}
+			if att.GetDurationSeconds() > 0 {
+				vid.Seconds = proto.Uint32(uint32(att.GetDurationSeconds()))
+			}
+			if att.GetIsAnimated() {
+				vid.GifPlayback = proto.Bool(true)
+			}
+		}
+		inner = &waProto.Message{VideoMessage: vid}
 	case mediaKindAudio:
-		return &waProto.Message{
-			AudioMessage: &waProto.AudioMessage{
-				URL:           proto.String(upload.URL),
-				DirectPath:    proto.String(upload.DirectPath),
-				MediaKey:      upload.MediaKey,
-				FileEncSHA256: upload.FileEncSHA256,
-				FileSHA256:    upload.FileSHA256,
-				FileLength:    proto.Uint64(upload.FileLength),
-				Mimetype:      proto.String(mimeType),
-				PTT:           proto.Bool(isVoiceNoteMIME(mimeType)),
-			},
+		voice := isVoiceNoteMIME(mimeType)
+		if att != nil && att.GetIsVoice() {
+			voice = true
 		}
+		aud := &waProto.AudioMessage{
+			URL:           proto.String(upload.URL),
+			DirectPath:    proto.String(upload.DirectPath),
+			MediaKey:      upload.MediaKey,
+			FileEncSHA256: upload.FileEncSHA256,
+			FileSHA256:    upload.FileSHA256,
+			FileLength:    proto.Uint64(upload.FileLength),
+			Mimetype:      proto.String(mimeType),
+			PTT:           proto.Bool(voice),
+		}
+		if att != nil && att.GetDurationSeconds() > 0 {
+			aud.Seconds = proto.Uint32(uint32(att.GetDurationSeconds()))
+		}
+		inner = &waProto.Message{AudioMessage: aud}
 	default:
-		return &waProto.Message{
+		inner = &waProto.Message{
 			DocumentMessage: &waProto.DocumentMessage{
 				URL:           proto.String(upload.URL),
 				DirectPath:    proto.String(upload.DirectPath),
@@ -370,6 +433,41 @@ func buildMediaMessage(upload whatsmeow.UploadResponse, mimeType, fileName, capt
 				Caption:       proto.String(caption),
 			},
 		}
+	}
+	if att != nil && att.GetViewOnce() {
+		return &waProto.Message{
+			ViewOnceMessageV2: &waProto.FutureProofMessage{Message: inner},
+		}
+	}
+	return inner
+}
+
+// buildOutgoingLocationMessage crea el mensaje de ubicación saliente.
+func buildOutgoingLocationMessage(loc *conduitv1.ProtoLocation) *waProto.Message {
+	return &waProto.Message{
+		LocationMessage: &waProto.LocationMessage{
+			DegreesLatitude:  proto.Float64(loc.GetLatitude()),
+			DegreesLongitude: proto.Float64(loc.GetLongitude()),
+			Name:             proto.String(loc.GetTitle()),
+			Address:          proto.String(loc.GetAddress()),
+		},
+	}
+}
+
+// buildOutgoingContactMessage crea la tarjeta de contacto saliente; si no
+// viene vcard genera una mínima con FN y TEL para que el cliente la entienda.
+func buildOutgoingContactMessage(contact *conduitv1.ProtoSharedContact) *waProto.Message {
+	vcard := strings.TrimSpace(contact.GetVcard())
+	if vcard == "" {
+		name := strings.TrimSpace(contact.GetDisplayName())
+		phone := strings.TrimSpace(contact.GetPhoneNumber())
+		vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:" + name + "\nTEL;TYPE=CELL:" + phone + "\nEND:VCARD"
+	}
+	return &waProto.Message{
+		ContactMessage: &waProto.ContactMessage{
+			DisplayName: proto.String(contact.GetDisplayName()),
+			Vcard:       proto.String(vcard),
+		},
 	}
 }
 
