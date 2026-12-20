@@ -48,6 +48,10 @@ type WhatsAppPlugin struct {
 	// groupAdminOps permite inyectar un doble de whatsmeow en tests; en producción
 	// queda nil y se usa p.client.
 	groupAdminOps groupAdminAPI
+	// Fase 6: estados capturados (solo lectura) y caché de comunidad padre.
+	statusMu       sync.RWMutex
+	statuses       []*conduitv1.StatusUpdate
+	communityCache sync.Map
 }
 
 type whatsAppPollMeta struct {
@@ -494,8 +498,11 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				chatJID = v.Info.Sender
 			}
 
-			// Ignorar estados de WhatsApp (Stories / status@broadcast)
+			// Estados de WhatsApp (Stories / status@broadcast): se capturan en modo solo lectura.
 			if chatJID.Server == types.BroadcastServer || chatJID.String() == "status@broadcast" {
+				if statusUpdate := p.statusUpdateFromMessage(v); statusUpdate != nil {
+					p.appendStatus(statusUpdate)
+				}
 				return
 			}
 
@@ -785,6 +792,39 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				}
 			}
 
+			var eventProto *conduitv1.ProtoEvent
+			if evMsg := contentMsg.GetEventMessage(); evMsg != nil {
+				eventProto = parseWhatsAppEvent(evMsg)
+				contentType = "event"
+				if text == "" && eventProto != nil {
+					text = eventProto.Name
+				}
+			}
+			if callLog := contentMsg.GetCallLogMesssage(); callLog != nil {
+				state, duration, video, summary := parseWhatsAppCallLog(callLog)
+				senderName := "me"
+				if !v.Info.IsFromMe {
+					senderName = p.resolveContactName(context.Background(), v.Info.Sender, v.Info.PushName)
+				}
+				select {
+				case p.eventCh <- &conduitv1.PluginEvent{
+					EventType:           "call.event",
+					RemoteMessageId:     v.Info.ID,
+					RemoteSenderId:      v.Info.Sender.String(),
+					SenderName:          senderName,
+					Body:                summary,
+					SentAtUnix:          v.Info.Timestamp.Unix(),
+					ChatJid:             chatJID.String(),
+					ChannelName:         p.resolveContactName(context.Background(), chatJID, ""),
+					ChannelType:         "dm",
+					CallEventState:      state,
+					CallDurationSeconds: duration,
+					CallEventVideo:      video,
+				}:
+				default:
+				}
+				return
+			}
 			if text != "" || len(attachments) > 0 || locProto != nil || contactProto != nil {
 				isFromMe := v.Info.IsFromMe
 				evType := "message.received"
@@ -797,8 +837,19 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				var senderDisplayName string
 				participantID := ""
 				groupTitle := ""
-				isGroupChat := v.Info.IsGroup || chatJID.Server == types.GroupServer
-				if isGroupChat {
+				isNewsletter := chatJID.Server == types.NewsletterServer
+				isGroupChat := v.Info.IsGroup || chatJID.Server == types.GroupServer || isNewsletter
+				parentRemote := ""
+				if isGroupChat && !isNewsletter {
+					parentRemote = p.communityParent(context.Background(), chatJID)
+				}
+				if isNewsletter {
+					senderDisplayName = "me"
+					if !isFromMe {
+						senderDisplayName = p.newsletterDisplayName(context.Background(), chatJID)
+					}
+					groupTitle = p.newsletterDisplayName(context.Background(), chatJID)
+				} else if isGroupChat {
 					senderJID := p.resolveCanonicalJID(context.Background(), v.Info.Sender)
 					participantID = senderJID.String()
 					if isFromMe {
@@ -825,6 +876,9 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 				chType := "dm"
 				if isGroupChat {
 					chType = "group"
+				}
+				if isNewsletter {
+					chType = "newsletter"
 				}
 
 				avatar := p.resolveAvatarURL(context.Background(), chatJID)
@@ -856,6 +910,8 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 					Location:        locProto,
 					SharedContact:   contactProto,
 					ViewOnce:        viewOnce,
+					Event:           eventProto,
+					ParentRemoteId:  parentRemote,
 				}
 			}
 
