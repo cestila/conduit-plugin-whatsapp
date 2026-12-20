@@ -11,6 +11,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func (p *WhatsAppPlugin) newsletterDisplayName(ctx context.Context, jid types.JID) string {
@@ -126,11 +127,11 @@ func (p *WhatsAppPlugin) ListStatuses(ctx context.Context, req *conduitv1.Plugin
 		if st.GetExpiresAtUnix() > 0 && st.GetExpiresAtUnix() <= now {
 			continue
 		}
-		cp := *st
+		cp := proto.Clone(st).(*conduitv1.StatusUpdate)
 		if req.GetAccountId() != "" {
 			cp.AccountId = req.GetAccountId()
 		}
-		out = append(out, &cp)
+		out = append(out, cp)
 	}
 	return &conduitv1.PluginListStatusesResponse{Statuses: out}, nil
 }
