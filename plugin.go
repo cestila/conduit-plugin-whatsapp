@@ -477,7 +477,7 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 		return nil, status.Errorf(codes.Internal, "error abriendo sesión SQLite de WhatsApp: %v", err)
 	}
 	p.store = container
-	if err := p.ensurePollStore(ctx, dbPath); err != nil {
+	if err := p.ensurePollStoreLocked(ctx, dbPath); err != nil {
 		fmt.Printf("⚠️ no se pudo preparar la tabla de encuestas de WhatsApp: %v\n", err)
 	}
 

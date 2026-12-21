@@ -14,14 +14,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ensurePollStore abre la tabla persistente conduit_wa_polls dentro de la base
-// de sesión de WhatsApp. Las encuestas sobreviven así a los reinicios: sin eso
-// pollCache (memoria) se perdía y votar/descifrar votos fallaba tras reiniciar.
-func (p *WhatsAppPlugin) ensurePollStore(ctx context.Context, dbPath string) error {
+// openPollDB abre SQLite y crea la tabla persistente conduit_wa_polls sin tomar p.mu.
+func openPollDB(ctx context.Context, dbPath string) (*sql.DB, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS conduit_wa_polls (
@@ -36,12 +34,37 @@ func (p *WhatsAppPlugin) ensurePollStore(ctx context.Context, dbPath string) err
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);`); err != nil {
 		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// ensurePollStore abre la tabla persistente conduit_wa_polls dentro de la base
+// de sesión de WhatsApp. Las encuestas sobreviven así a los reinicios: sin eso
+// pollCache (memoria) se perdía y votar/descifrar votos fallaba tras reiniciar.
+func (p *WhatsAppPlugin) ensurePollStore(ctx context.Context, dbPath string) error {
+	db, err := openPollDB(ctx, dbPath)
+	if err != nil {
 		return err
 	}
 	p.mu.Lock()
 	old := p.pollDB
 	p.pollDB = db
 	p.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+// ensurePollStoreLocked es la variante para llamadores que ya sostienen p.mu.Lock().
+func (p *WhatsAppPlugin) ensurePollStoreLocked(ctx context.Context, dbPath string) error {
+	db, err := openPollDB(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	old := p.pollDB
+	p.pollDB = db
 	if old != nil {
 		_ = old.Close()
 	}

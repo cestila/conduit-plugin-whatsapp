@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	conduitv1 "github.com/cestila/ConduitOmniChat/sdk/conduitv1"
@@ -73,4 +74,21 @@ func TestBuildConversationStatePatches(t *testing.T) {
 		t.Fatalf("unmute inválido: %+v", unmute)
 	}
 	_ = waSyncAction.SyncActionValue{}
+}
+
+func TestDeleteConversationClearOnlyRejected(t *testing.T) {
+	p := NewWhatsAppPlugin()
+	resp, err := p.DeleteConversation(context.Background(), &conduitv1.PluginDeleteConversationRequest{
+		RemoteChatId: "5551234@s.whatsapp.net",
+		ClearOnly:    true,
+	})
+	if err != nil {
+		t.Fatalf("error inesperado: %v", err)
+	}
+	if resp.GetSuccess() {
+		t.Fatal("ClearOnly no debe eliminar el chat entero en WhatsApp")
+	}
+	if resp.GetErrorMessage() == "" {
+		t.Fatal("se esperaba mensaje explicativo cuando ClearOnly es true")
+	}
 }
