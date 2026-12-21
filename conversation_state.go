@@ -70,9 +70,16 @@ func (p *WhatsAppPlugin) UpdateConversationState(ctx context.Context, req *condu
 	return resp, nil
 }
 
-// DeleteConversation elimina el chat en WhatsApp mediante app state; "vaciar"
-// usa la misma operación porque whatsmeow no expone un borrado parcial distinto.
+// DeleteConversation elimina el chat en WhatsApp mediante app state.
+// "Vaciar" (ClearOnly) se rechaza explícitamente porque whatsmeow no expone
+// un borrado parcial distinto y usar BuildDeleteChat eliminaría el chat entero.
 func (p *WhatsAppPlugin) DeleteConversation(ctx context.Context, req *conduitv1.PluginDeleteConversationRequest) (*conduitv1.PluginDeleteConversationResponse, error) {
+	if req.GetClearOnly() {
+		return &conduitv1.PluginDeleteConversationResponse{
+			Success:      false,
+			ErrorMessage: "vaciar chat sin eliminarlo no está soportado por WhatsApp/whatsmeow",
+		}, nil
+	}
 	p.mu.RLock()
 	client := p.client
 	p.mu.RUnlock()

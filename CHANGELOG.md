@@ -32,6 +32,10 @@ Every pull request with a user-visible change adds an entry under
 
 ### Fixed
 
+- Fix mutex deadlock during `Connect()` by initializing the persistent poll
+  store through `ensurePollStoreLocked` when `p.mu` is already held.
+- Reject `DeleteConversation(ClearOnly=true)` explicitly instead of deleting
+  the entire chat via `BuildDeleteChat`.
 - `Connect` reports `Pairing: true` while a QR scan is pending and handles QR
   channel timeout and error events instead of only new codes.
 - Interactive messages (buttons, templates, lists) keep their text instead of

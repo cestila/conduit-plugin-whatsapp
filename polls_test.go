@@ -81,6 +81,22 @@ func TestGetPollVotersFromPersistedMeta(t *testing.T) {
 	}
 }
 
+// Regresión deadlock en Connect(): ensurePollStoreLocked debe funcionar con p.mu tomado.
+func TestEnsurePollStoreLockedDoesNotDeadlock(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "session.db")
+	p := NewWhatsAppPlugin()
+	p.mu.Lock()
+	err := p.ensurePollStoreLocked(context.Background(), dbPath)
+	hasDB := p.pollDB != nil
+	p.mu.Unlock()
+	if err != nil {
+		t.Fatalf("ensurePollStoreLocked: %v", err)
+	}
+	if !hasDB {
+		t.Fatal("p.pollDB debía quedar inicializado")
+	}
+}
+
 // S4: el manifiesto declara poll_create; cerrar encuestas no está soportado.
 func TestPollCapabilityAndCloseNotSupported(t *testing.T) {
 	p := NewWhatsAppPlugin()
