@@ -9,6 +9,14 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+### Fixed
+
+- `GetPollVoters` now resolves `@lid` voters to canonical phone JIDs and looks
+  up contact names from the whatsmeow store / session SQLite DB
+  (`whatsmeow_lid_map` and `whatsmeow_contacts`) instead of returning raw LID
+  numbers. Incoming poll votes also normalize own votes to `"me"` and `@lid`
+  senders to canonical JIDs.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added

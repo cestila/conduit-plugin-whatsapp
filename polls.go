@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	conduitv1 "github.com/cestila/ConduitOmniChat/sdk/conduitv1"
@@ -236,7 +237,8 @@ func (p *WhatsAppPlugin) ClosePoll(ctx context.Context, req *conduitv1.PluginClo
 }
 
 // GetPollVoters lista los votantes conocidos de una encuesta desde la caché
-// persistente (los votos propios registrados al votar y los descifrados entrantes).
+// persistente (los votos propios registrados al votar y los descifrados entrantes),
+// resolviendo JIDs @lid a teléfono canónico y nombres de contacto.
 func (p *WhatsAppPlugin) GetPollVoters(ctx context.Context, req *conduitv1.PluginGetPollVotersRequest) (*conduitv1.PluginGetPollVotersResponse, error) {
 	meta := p.getPollMeta(req.GetRemoteMessageId())
 	if meta == nil {
@@ -252,19 +254,96 @@ func (p *WhatsAppPlugin) GetPollVoters(ctx context.Context, req *conduitv1.Plugi
 		}
 	}
 	meta.mu.Lock()
-	defer meta.mu.Unlock()
-	var voters []*conduitv1.PollVoter
+	var matched []string
 	for voter, chosen := range meta.UserVotes {
 		if optionIdx >= 0 && (optionIdx >= len(meta.OptionNames) || !containsString(chosen, meta.OptionNames[optionIdx])) {
 			continue
 		}
-		name := voter
-		if jid, err := types.ParseJID(voter); err == nil && jid.User != "" {
-			name = jid.User
-		}
-		voters = append(voters, &conduitv1.PollVoter{UserId: voter, DisplayName: name, VotedAtUnix: 0})
+		matched = append(matched, voter)
 	}
+	meta.mu.Unlock()
+
+	voters := make([]*conduitv1.PollVoter, 0, len(matched))
+	for _, rawVoter := range matched {
+		userID, displayName := p.resolvePollVoter(ctx, rawVoter)
+		voters = append(voters, &conduitv1.PollVoter{UserId: userID, DisplayName: displayName, VotedAtUnix: 0})
+	}
+	sort.Slice(voters, func(i, j int) bool {
+		li := strings.ToLower(voters[i].DisplayName)
+		lj := strings.ToLower(voters[j].DisplayName)
+		if li != lj {
+			return li < lj
+		}
+		return voters[i].UserId < voters[j].UserId
+	})
 	return &conduitv1.PluginGetPollVotersResponse{Success: true, Voters: voters}, nil
+}
+
+// resolvePollVoter normaliza el identificador del votante (incluidos @lid) y
+// busca su nombre en el store de whatsmeow o en la base de sesión SQLite.
+func (p *WhatsAppPlugin) resolvePollVoter(ctx context.Context, rawVoter string) (string, string) {
+	rawVoter = strings.TrimSpace(rawVoter)
+	if strings.EqualFold(rawVoter, "me") {
+		return "me", "me"
+	}
+	jid, err := types.ParseJID(rawVoter)
+	if err != nil || jid.User == "" {
+		return rawVoter, rawVoter
+	}
+	canonical := p.resolveCanonicalJID(ctx, jid)
+	if canonical.Server == types.HiddenUserServer {
+		if pn := p.lookupLIDPhoneInDB(ctx, canonical.User); pn != "" {
+			canonical = types.NewJID(pn, types.DefaultUserServer)
+		}
+	}
+	canonical = canonical.ToNonAD()
+	userID := canonical.String()
+
+	name := strings.TrimSpace(p.resolveContactName(ctx, canonical, ""))
+	if name == "" && canonical != jid {
+		name = strings.TrimSpace(p.resolveContactName(ctx, jid, ""))
+	}
+	if name == "" {
+		name = p.lookupContactNameInDB(ctx, canonical.String())
+	}
+	if name == "" && canonical.String() != jid.ToNonAD().String() {
+		name = p.lookupContactNameInDB(ctx, jid.ToNonAD().String())
+	}
+	if name == "" {
+		name = canonical.User
+	}
+	return userID, name
+}
+
+func (p *WhatsAppPlugin) lookupLIDPhoneInDB(ctx context.Context, lid string) string {
+	db := p.pollStore()
+	if db == nil || lid == "" {
+		return ""
+	}
+	var pn string
+	if err := db.QueryRowContext(ctx, `SELECT pn FROM whatsmeow_lid_map WHERE lid = ? LIMIT 1;`, lid).Scan(&pn); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(pn)
+}
+
+func (p *WhatsAppPlugin) lookupContactNameInDB(ctx context.Context, jid string) string {
+	db := p.pollStore()
+	if db == nil || jid == "" {
+		return ""
+	}
+	var fullName, businessName, pushName, firstName string
+	if err := db.QueryRowContext(ctx, `
+		SELECT coalesce(full_name,''), coalesce(business_name,''), coalesce(push_name,''), coalesce(first_name,'')
+		FROM whatsmeow_contacts WHERE their_jid = ? LIMIT 1;`, jid).Scan(&fullName, &businessName, &pushName, &firstName); err != nil {
+		return ""
+	}
+	for _, candidate := range []string{fullName, businessName, pushName, firstName} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func containsString(list []string, want string) bool {

@@ -653,7 +653,13 @@ func (p *WhatsAppPlugin) Connect(ctx context.Context, req *conduitv1.ConnectRequ
 									}
 								}
 							}
-							updatedPoll = meta.recordVotes(v.Info.Sender.String(), selectedNames)
+							voterKey := v.Info.Sender.String()
+							if p.isOwnJID(v.Info.Sender) {
+								voterKey = "me"
+							} else if canonical := p.resolveCanonicalJID(context.Background(), v.Info.Sender).ToNonAD(); !canonical.IsEmpty() {
+								voterKey = canonical.String()
+							}
+							updatedPoll = meta.recordVotes(voterKey, selectedNames)
 							p.persistPollVotes(targetPollID, meta)
 						}
 

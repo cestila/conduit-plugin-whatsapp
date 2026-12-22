@@ -81,6 +81,51 @@ func TestGetPollVotersFromPersistedMeta(t *testing.T) {
 	}
 }
 
+func TestGetPollVotersResolvesLIDAndContactNameFromSessionDB(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "session.db")
+	ctx := context.Background()
+	p := NewWhatsAppPlugin()
+	if err := p.ensurePollStore(ctx, dbPath); err != nil {
+		t.Fatalf("ensurePollStore: %v", err)
+	}
+	if _, err := p.pollDB.ExecContext(ctx, `
+		CREATE TABLE whatsmeow_lid_map (lid TEXT PRIMARY KEY, pn TEXT NOT NULL);
+		CREATE TABLE whatsmeow_contacts (their_jid TEXT PRIMARY KEY, full_name TEXT, business_name TEXT, push_name TEXT, first_name TEXT);
+		INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('162612545360013', '5492664835815');
+		INSERT INTO whatsmeow_contacts (their_jid, full_name) VALUES ('5492664835815@s.whatsapp.net', 'Ximena Estilarte');
+	`); err != nil {
+		t.Fatalf("seed session tables: %v", err)
+	}
+	pollProto := &conduitv1.ProtoPoll{
+		Question:        "¿Prueba?",
+		SelectableCount: 1,
+		Options:         []*conduitv1.ProtoPollOption{{Id: "0", Text: "Si", VoteCount: 2}, {Id: "1", Text: "No", VoteCount: 0}},
+	}
+	p.rememberPollMeta("poll-lid", types.NewJID("1", types.DefaultUserServer), pollProto)
+	meta := p.getPollMeta("poll-lid")
+	meta.recordVotes("162612545360013@lid", []string{"Si"})
+	meta.recordVotes("me", []string{"Si"})
+	p.persistPollVotes("poll-lid", meta)
+
+	resp, err := p.GetPollVoters(ctx, &conduitv1.PluginGetPollVotersRequest{RemoteMessageId: "poll-lid", OptionId: "0"})
+	if err != nil {
+		t.Fatalf("GetPollVoters: %v", err)
+	}
+	if !resp.GetSuccess() || len(resp.GetVoters()) != 2 {
+		t.Fatalf("esperaba 2 votantes, obtuve: %+v", resp)
+	}
+	byID := map[string]string{}
+	for _, v := range resp.GetVoters() {
+		byID[v.GetUserId()] = v.GetDisplayName()
+	}
+	if byID["5492664835815@s.whatsapp.net"] != "Ximena Estilarte" {
+		t.Fatalf("LID no resuelto correctamente: %+v", byID)
+	}
+	if byID["me"] != "me" {
+		t.Fatalf("se esperaba me->me: %+v", byID)
+	}
+}
+
 // Regresión deadlock en Connect(): ensurePollStoreLocked debe funcionar con p.mu tomado.
 func TestEnsurePollStoreLockedDoesNotDeadlock(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "session.db")
