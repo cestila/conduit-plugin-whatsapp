@@ -9,6 +9,8 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-22
+
 ### Fixed
 
 - `GetPollVoters` now resolves `@lid` voters to canonical phone JIDs and looks
@@ -113,7 +115,8 @@ version 1 (SDK `v0.1.0`).
 - Plugin manifest (`GetManifest`) so the desktop app renders the account form
   and QR instructions.
 
-[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.5...v1.0.0
 [0.1.5]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.3...v0.1.4
