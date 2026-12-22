@@ -9,26 +9,34 @@ Every pull request with a user-visible change adds an entry under
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
 ### Added
 
+- Newsletters (`@newsletter`), community hierarchy (`LinkedParentJID`), group
+  events (`EventMessage`), call log events (`CallLogMessage`), and read-only
+  `status@broadcast` capture (`ListStatuses`).
+- Group creation/editing, invite links, interactive messages, contact blocking,
+  and own profile bio editing.
+- Rich media metadata (dimensions, duration, normalized waveform, PTT/voice,
+  GIF/sticker), view-once wrapping (`ViewOnceMessageV2`), and outgoing
+  location/contact sharing.
 - Chat organization via WhatsApp app state: archive, mute (with the end
   timestamp converted to milliseconds), pin, mark read/unread and delete chat.
   Disappearing timer is reported as unsupported by whatsmeow.
-
-### Added
-
 - Messaging parity: multi-account session files (`session-<account>.db`),
   `account_id` on emitted events, reaction sender resolution with
   `from_me`/`participant_id`, admin revoke with the original author, outgoing
   chat actions (`SendChatAction` via chat presence) and incoming typing and
   presence events.
-
-### Added
-
 - `SendPoll` (BuildPollCreation), `ClosePoll` (reports that WhatsApp cannot
   close polls) and `GetPollVoters`; polls and votes persist in the session
   database (`conduit_wa_polls`) across restarts and voting emits a local
   `message.poll_update`. Declare the `poll_create` capability.
+
+### Changed
+
+- Updated `github.com/cestila/ConduitOmniChat/sdk` to `v1.0.0`.
 
 ### Fixed
 
@@ -36,6 +44,7 @@ Every pull request with a user-visible change adds an entry under
   store through `ensurePollStoreLocked` when `p.mu` is already held.
 - Reject `DeleteConversation(ClearOnly=true)` explicitly instead of deleting
   the entire chat via `BuildDeleteChat`.
+- Read `p.client` under mutex in unlocked WhatsApp helper paths.
 - `Connect` reports `Pairing: true` while a QR scan is pending and handles QR
   channel timeout and error events instead of only new codes.
 - Interactive messages (buttons, templates, lists) keep their text instead of
@@ -96,7 +105,8 @@ version 1 (SDK `v0.1.0`).
 - Plugin manifest (`GetManifest`) so the desktop app renders the account form
   and QR instructions.
 
-[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.5...v1.0.0
 [0.1.5]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/cestila/conduit-plugin-whatsapp/compare/v0.1.2...v0.1.3
